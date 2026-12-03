@@ -1,79 +1,42 @@
-/* Copyright (c) 2025 FIRST. All rights reserved.
- *
- * Redistribution and use in source and binary forms, with or without modification,
- * are permitted (subject to the limitations in the disclaimer below) provided that
- * the following conditions are met:
- *
- * Redistributions of source code must retain the above copyright notice, this list
- * of conditions and the following disclaimer.
- *
- * Redistributions in binary form must reproduce the above copyright notice, this
- * list of conditions and the following disclaimer in the documentation and/or
- * other materials provided with the distribution.
- *
- * Neither the name of FIRST nor the names of its contributors may be used to endorse or
- * promote products derived from this software without specific prior written permission.
- *
- * NO EXPRESS OR IMPLIED LICENSES TO ANY PARTY'S PATENT RIGHTS ARE GRANTED BY THIS
- * LICENSE. THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
- * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
- * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
- * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
- * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
- * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
 package org.firstinspires.ftc.team19938;
 
 import com.pedropathing.utils.Timer;
-import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DistanceSensor;
-import com.qualcomm.robotcore.hardware.IMU;
-
+import com.qualcomm.robotcore.hardware.PIDFCoefficients;
+import com.qualcomm.robotcore.hardware.Servo;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 
 import java.util.concurrent.TimeUnit;
 
-
-/*
- * This OpMode illustrates how to program your robot to drive field relative.  This means
- * that the robot drives the direction you push the joystick regardless of the current orientation
- * of the robot.
- *
- * This OpMode assumes that you have four mecanum wheels each on its own motor named:
- *   front_left_motor, front_right_motor, back_left_motor, back_right_motor
- *
- *   and that the left motors are flipped such that when they turn clockwise the wheel moves backwards
- *
- * Use Android Studio to Copy this Class, and Paste it into your team's code folder with a new name.
- * Remove or comment out the @Disabled line to add this OpMode to the Driver Station OpMode list
- *
- */
 @TeleOp(name = "TeleOp-19938", group = "Robot")
-//@Disabled
 public class BioBuzzTeleOp19938 extends OpMode {
 
-    public static final double  BALL_THRESHOLD = 8;
-    public static final int     TICKS_PER_FULL_360 = 288;
-    public static final double  INDEXER_SPEED = 0.85;
-    public static final double  FLUSH_SPEED = 0.2;
+    public static final double BALL_THRESHOLD = 8.0;
+    public static final int TICKS_PER_FULL_360 = 288;
+    public static final double SEGMENT_ANGLE_DEG = 36.0;
+    public static final double INDEXER_SPEED = 0.85;
+    public static final double FLUSH_SPEED = 0.2;
+    public static final double LAUNCH_SPEED = 2300.0;
+    public static final int TICK_THRESHOLD = 8;
+    public static final int DETECTION_TIMEOUT_MS = 250;
 
-    public static final double  DECELERATION_SPEED = 0.45;
-    public static final int     TICKS_PER_SPINDEXER_SLOT = 58;
-    public static final double  LAUNCH_SPEED = 2300;
-    public static final int     TICK_THRESHOLD = 8;
-    public static final int DETECTION_TIMMEOUT_MS = 250;
+    // Launcher settings
+    public static final double LAUNCHER_P_MULTIPLIER = 2.0;
 
+    // Pinpoint settings
+    public static final double PINPOINT_X_OFFSET_MM = 7.0 * 25.4;
+    public static final double PINPOINT_Y_OFFSET_MM = 0.0;
 
-    // This declares the four motors needed
+    // Indicator light settings
+    public static final double LIGHT_OFF = 0.0;
+    public static final double LIGHT_YELLOW = 0.388;
+
     private DcMotor frontLeftDrive;
     private DcMotor frontRightDrive;
     private DcMotor backLeftDrive;
@@ -82,24 +45,31 @@ public class BioBuzzTeleOp19938 extends OpMode {
     private DcMotor feederLeft;
     private DcMotorEx launcher;
     private DcMotorEx spindexer;
+    private GoBildaPinpointDriver pinpoint;
     private DistanceSensor distanceSensorRight;
     private DistanceSensor distanceSensorLeft;
+    private final Servo[] ballLights = new Servo[4];
+    private int numLightsOn = -1;
+
     private SpindexerIndexer spindexerIndexer;
     private DirectionalIntaking directionalIntaking;
     private SpindexerState spindexerState;
-    private int spindexerPos;
+
+    // Continuous angle target in degrees (clockwise = negative, counter-clockwise = positive).
+    // Never calibrated from getCurrentPosition() to prevent drift during settling.
+    private double targetAngleDeg = 0.0;
+    private SpindexerIndexer.IntakeSide lastObservedSide = SpindexerIndexer.IntakeSide.RIGHT;
     private Timer detectionTimer = null;
 
+    private boolean isUsingPinpoint = false;
+    private double lastGoodHeadingRadians = 0.0;
 
     public enum SpindexerState {
-        INDEXING, // lets one in and spins to an empty spot so it can let another in, will have to integrate with directional intaking
-        FIRING,   // spins to fireballs, also might be good to integrate with directional
-        FILLED,   // leaves empty space in front of launcher,
-        IDLE      // does nothing, nulls intake - also should have manual rotation function button of 1/5
+        INDEXING,
+        FIRING,
+        FILLED,
+        IDLE
     }
-
-    // This declares the IMU needed to get the current direction the robot is facing
-    IMU imu;
 
     @Override
     public void init() {
@@ -117,21 +87,28 @@ public class BioBuzzTeleOp19938 extends OpMode {
         distanceSensorRight = hardwareMap.get(DistanceSensor.class, "color_sensor_right");
         distanceSensorLeft = hardwareMap.get(DistanceSensor.class, "color_sensor_left");
 
-        distanceSensorRight.resetDeviceConfigurationForOpMode();
-        distanceSensorLeft.resetDeviceConfigurationForOpMode();
+        pinpoint = hardwareMap.get(GoBildaPinpointDriver.class, "pinpoint");
 
+        ballLights[0] = hardwareMap.get(Servo.class, "one");
+        ballLights[1] = hardwareMap.get(Servo.class, "two");
+        ballLights[2] = hardwareMap.get(Servo.class, "three");
+        ballLights[3] = hardwareMap.get(Servo.class, "four");
 
-        // We set the left motors in reverse which is needed for drive trains where the left
-        // motors are opposite to the right ones.
         backLeftDrive.setDirection(DcMotor.Direction.REVERSE);
         frontLeftDrive.setDirection(DcMotor.Direction.REVERSE);
 
-        // This uses RUN_USING_ENCODER to be more accurate.   If you don't have the encoder
-        // wires, you should remove these
         frontLeftDrive.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         frontRightDrive.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         backLeftDrive.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         backRightDrive.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+
+        launcher.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        PIDFCoefficients launcherDefaultPidf = launcher.getPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER);
+        launcher.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER, new PIDFCoefficients(
+                launcherDefaultPidf.p * LAUNCHER_P_MULTIPLIER,
+                launcherDefaultPidf.i,
+                launcherDefaultPidf.d,
+                launcherDefaultPidf.f));
 
         spindexer.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
         spindexer.setTargetPosition(0);
@@ -141,16 +118,11 @@ public class BioBuzzTeleOp19938 extends OpMode {
         spindexer.setPositionPIDFCoefficients(5.0);
         spindexer.setPower(INDEXER_SPEED);
 
-        imu = hardwareMap.get(IMU.class, "IMU");
-        // This needs to be changed to match the orientation on your robot
-        RevHubOrientationOnRobot.LogoFacingDirection logoDirection =
-                RevHubOrientationOnRobot.LogoFacingDirection.UP;
-        RevHubOrientationOnRobot.UsbFacingDirection usbDirection =
-                RevHubOrientationOnRobot.UsbFacingDirection.FORWARD;
-
-        RevHubOrientationOnRobot orientationOnRobot = new
-                RevHubOrientationOnRobot(logoDirection, usbDirection);
-        imu.initialize(new IMU.Parameters(orientationOnRobot));
+        pinpoint.setOffsets(PINPOINT_X_OFFSET_MM, PINPOINT_Y_OFFSET_MM, DistanceUnit.MM);
+        pinpoint.setEncoderResolution(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
+        pinpoint.setEncoderDirections(GoBildaPinpointDriver.EncoderDirection.FORWARD,
+                GoBildaPinpointDriver.EncoderDirection.FORWARD);
+        pinpoint.resetPosAndIMU();
 
         spindexerIndexer = new SpindexerIndexer();
         directionalIntaking = new DirectionalIntaking(
@@ -159,121 +131,135 @@ public class BioBuzzTeleOp19938 extends OpMode {
                 backLeftDrive,
                 backRightDrive,
                 feederRight,
-                feederLeft,
-                imu
+                feederLeft
         );
 
+        targetAngleDeg = 0.0;
+        lastObservedSide = SpindexerIndexer.IntakeSide.RIGHT;
         spindexerState = SpindexerState.IDLE;
-        spindexerPos = 0;
+
+        updateLights();
     }
 
     @Override
     public void loop() {
-
-        telemetry.addData("Spindexer Target Position:  ", spindexer.getTargetPosition());
-        telemetry.addData("Spindexer Actual Position:  ", spindexer.getCurrentPosition());
-        telemetry.addData("Spindexer State:            ", spindexerState);
-        telemetry.addData("Tick Threshold?:            ", Math.abs(spindexer.getTargetPosition() - spindexer.getCurrentPosition()) <= TICK_THRESHOLD);
-        telemetry.addData("Ball Count:                 ", spindexerIndexer.getBallCount());
-        telemetry.addData("Left distance  (cm):        ", "%.3f", distanceSensorLeft.getDistance(DistanceUnit.CM));
-        telemetry.addData("right distance (cm):        ", "%.3f", distanceSensorRight.getDistance(DistanceUnit.CM));
-
+        pinpoint.update();
         launcher.setVelocity(LAUNCH_SPEED);
 
-        // If you press the A button, then you reset the Yaw to be zero from the way
-        // the robot is currently pointing
-        if (gamepad1.a) {
-            imu.resetYaw();
+        isUsingPinpoint = pinpoint.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.READY;
+        if (isUsingPinpoint) {
+            lastGoodHeadingRadians = pinpoint.getPosition().getHeading(AngleUnit.RADIANS);
         }
 
-        directionalIntaking.update(gamepad1, spindexerIndexer, (!isAtTargetPosition() || detectionTimer != null));
+        boolean isMoving = !isAtTargetPosition() || detectionTimer != null;
+        directionalIntaking.update(gamepad1, spindexerIndexer, isMoving, lastGoodHeadingRadians);
 
+        SpindexerIndexer.IntakeSide activeSide = directionalIntaking.getActiveSide();
         boolean ballDetectedRight = distanceSensorRight.getDistance(DistanceUnit.CM) < BALL_THRESHOLD;
         boolean ballDetectedLeft = distanceSensorLeft.getDistance(DistanceUnit.CM) < BALL_THRESHOLD;
+        boolean activeSensorTriggered = (activeSide == SpindexerIndexer.IntakeSide.RIGHT)
+                ? ballDetectedRight
+                : ballDetectedLeft;
         boolean launchRequested = gamepad1.b;
-
-        telemetry.addData("Launch?: ", launchRequested);
 
         switch (spindexerState) {
             case INDEXING:
-                // Avoid firing while we're indexing to make sure we don't get out of sync
                 if (isAtTargetPosition()) {
-                    spindexerState = SpindexerState.IDLE;
+                    spindexerState = spindexerIndexer.isFull() ? SpindexerState.FILLED : SpindexerState.IDLE;
                 }
                 break;
+
             case FIRING:
                 if (isAtTargetPosition()) {
-                    spindexer.setPower(INDEXER_SPEED);
-                    //spindexer.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
                     spindexerIndexer.resetTracker();
-                    spindexerState = SpindexerState.IDLE;
+                    int alignDelta = spindexerIndexer.computeNextSegmentDelta(activeSide, false);
+                    if (alignDelta != 0) {
+                        rotateBySegments(alignDelta, INDEXER_SPEED);
+                        spindexerState = SpindexerState.INDEXING;
+                    } else {
+                        spindexer.setPower(INDEXER_SPEED);
+                        spindexerState = SpindexerState.IDLE;
+                    }
                 }
                 break;
+
             case FILLED:
+                lastObservedSide = activeSide;
                 if (launchRequested) {
-                    launch();
+                    launchFull360();
                     spindexerState = SpindexerState.FIRING;
                 }
                 break;
+
             case IDLE:
                 if (launchRequested) {
-                    launch();
+                    launchFull360();
                     detectionTimer = null;
+                    lastObservedSide = activeSide;
                     spindexerState = SpindexerState.FIRING;
-
-                //for eject \/
-                //else if (gamepad1.x) { 
-                //feederRight.setPower(-);
                 } else if (spindexerIndexer.isFull()) {
                     detectionTimer = null;
+                    lastObservedSide = activeSide;
                     spindexerState = SpindexerState.FILLED;
-                }
-                else if (ballDetectedRight) {
+                } else if (activeSensorTriggered) {
                     if (detectionTimer == null) {
                         detectionTimer = new Timer();
                         detectionTimer.reset();
-                    } else if (detectionTimer.get(TimeUnit.MILLISECONDS) > DETECTION_TIMMEOUT_MS) {
+                    } else if (detectionTimer.get(TimeUnit.MILLISECONDS) > DETECTION_TIMEOUT_MS) {
                         detectionTimer = null;
-                        spindexerIndexer.indexBallClockwise();
-                        if (spindexerIndexer.isFull()) {
-                            spindexerState = SpindexerState.FILLED;
+                        spindexerIndexer.recordCollectedBall(activeSide);
+                        if (!spindexerIndexer.isFull()) {
+                            int delta = spindexerIndexer.computeNextSegmentDelta(activeSide, true);
+                            if (delta != 0) {
+                                rotateBySegments(delta, INDEXER_SPEED);
+                                spindexerState = SpindexerState.INDEXING;
+                            }
                         } else {
-                            chamberIntake();
+                            spindexerState = SpindexerState.FILLED;
+                        }
+                        lastObservedSide = activeSide;
+                    }
+                } else {
+                    detectionTimer = null;
+                    if (activeSide != lastObservedSide) {
+                        int delta = spindexerIndexer.computeNextSegmentDelta(activeSide, false);
+                        if (delta != 0) {
+                            rotateBySegments(delta, INDEXER_SPEED);
                             spindexerState = SpindexerState.INDEXING;
                         }
+                        lastObservedSide = activeSide;
                     }
                 }
-
                 break;
         }
 
+        updateLights();
 
-
-
-
-        // If you press the left bumper, you get a drive from the point of view of the robot
-        // (much like driving an RC vehicle)
-//        if (gamepad1.left_bumper) {
-//            drive(-gamepad1.left_stick_y, gamepad1.left_stick_x, gamepad1.right_stick_x);
-//        } else {
-//            driveFieldRelative(-gamepad1.left_stick_y, gamepad1.left_stick_x, gamepad1.right_stick_x);
-//        }
-
+        telemetry.addData("Active Intake:          ", activeSide);
+        telemetry.addData("Target Angle (deg):     ", "%.1f", targetAngleDeg);
+        telemetry.addData("Spindexer Target Ticks: ", spindexer.getTargetPosition());
+        telemetry.addData("Spindexer Actual Ticks: ", spindexer.getCurrentPosition());
+        telemetry.addData("Spindexer State:        ", spindexerState);
+        telemetry.addData("Ball Count:             ", spindexerIndexer.getBallCount());
+        telemetry.addData("Left Distance (cm):     ", "%.3f", distanceSensorLeft.getDistance(DistanceUnit.CM));
+        telemetry.addData("Right Distance (cm):    ", "%.3f", distanceSensorRight.getDistance(DistanceUnit.CM));
         telemetry.update();
     }
 
-    private void launch() {
-        spindexerPos -= TICKS_PER_FULL_360;
-        spindexer.setTargetPosition(spindexerPos);
-        //spindexer.setMode(DcMotor.RunMode.RUN_TO_POSITION);
-        spindexer.setPower(FLUSH_SPEED);
+    private void launchFull360() {
+        targetAngleDeg -= 360.0;
+        applyTargetAngleToMotor(FLUSH_SPEED);
     }
 
-    private void chamberIntake(){
-        spindexerPos -= TICKS_PER_SPINDEXER_SLOT;
-        spindexer.setTargetPosition(spindexerPos);
-        //spindexer.setMode(DcMotor.RunMode.RUN_TO_POSITION);
-        spindexer.setPower(INDEXER_SPEED);
+    private void rotateBySegments(int deltaSegments, double power) {
+        targetAngleDeg += deltaSegments * SEGMENT_ANGLE_DEG;
+        applyTargetAngleToMotor(power);
+    }
+
+    private void applyTargetAngleToMotor(double power) {
+        int targetTicks = (int) Math.round((targetAngleDeg / 360.0) * TICKS_PER_FULL_360);
+        spindexer.setTargetPosition(targetTicks);
+        spindexer.setPower(power);
     }
 
     private boolean isAtTargetPosition() {
@@ -281,56 +267,14 @@ public class BioBuzzTeleOp19938 extends OpMode {
         return remainingTicks <= TICK_THRESHOLD;
     }
 
-// sensors named this \/
-    //color_sensor_right/left
-
-    // This routine drives the robot field relative
-//    private void driveFieldRelative(double forward, double right, double rotate) {
-//        // First, convert direction being asked to drive to polar coordinates
-//        double theta = Math.atan2(forward, right);
-//        double r = Math.hypot(right, forward);
-//
-//        // Second, rotate angle by the angle the robot is pointing
-//        theta = AngleUnit.normalizeRadians(theta -
-//                imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS));
-//
-//        // Third, convert back to cartesian
-//        double newForward = r * Math.sin(theta);
-//        double newRight = r * Math.cos(theta);
-//
-//        // Finally, call the drive method with robot relative forward and right amounts
-//        drive(newForward, newRight, rotate);
-//    }
-
-    //spindexer procedures \/
-
-
-    // Thanks to FTC16072 for sharing this code!!
-//    public void drive(double forward, double right, double rotate) {
-//        // This calculates the power needed for each wheel based on the amount of forward,
-//        // strafe right, and rotate
-//        double frontLeftPower = forward + right + rotate;
-//        double frontRightPower = forward - right - rotate;
-//        double backRightPower = forward + right - rotate;
-//        double backLeftPower = forward - right + rotate;
-//
-//        double maxPower = 1.0;
-//        double maxSpeed = 1.0;  // make this slower for outreaches
-//
-//        // This is needed to make sure we don't pass > 1.0 to any wheel
-//        // It allows us to keep all of the motors in proportion to what they should
-//        // be and not get clipped
-//        maxPower = Math.max(maxPower, Math.abs(frontLeftPower));
-//        maxPower = Math.max(maxPower, Math.abs(frontRightPower));
-//        maxPower = Math.max(maxPower, Math.abs(backRightPower));
-//        maxPower = Math.max(maxPower, Math.abs(backLeftPower));
-//
-//        // We multiply by maxSpeed so that it can be set lower for outreaches
-//        // When a young child is driving the robot, we may not want to allow full
-//        // speed.
-//        frontLeftDrive.setPower(maxSpeed * (frontLeftPower / maxPower));
-//        frontRightDrive.setPower(maxSpeed * (frontRightPower / maxPower));
-//        backLeftDrive.setPower(maxSpeed * (backLeftPower / maxPower));
-//        backRightDrive.setPower(maxSpeed * (backRightPower / maxPower));
-//    }
+    private void updateLights() {
+        int count = spindexerIndexer.getBallCount();
+        if (count == numLightsOn) {
+            return;
+        }
+        for (int i = 0; i < ballLights.length; i++) {
+            ballLights[i].setPosition((i + 1) <= count ? LIGHT_YELLOW : LIGHT_OFF);
+        }
+        numLightsOn = count;
+    }
 }

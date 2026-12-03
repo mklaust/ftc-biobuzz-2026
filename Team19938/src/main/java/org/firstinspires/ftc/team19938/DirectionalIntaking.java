@@ -1,17 +1,16 @@
 package org.firstinspires.ftc.team19938;
 
 import com.qualcomm.robotcore.hardware.DcMotor;
-import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Gamepad;
-import com.qualcomm.robotcore.hardware.IMU;
-
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
-import org.firstinspires.ftc.teamcode.BiobuzzTeleOp;
 
 public class DirectionalIntaking {
 
-    private static final double VELOCITY_THRESHOLD = 0.1; // Min drive threshold for auto-intake
-    private static final double INTAKE_SPEED = 0.8;
+    private static final double MOVE_DEADBAND = 0.12;
+    // Switch active intake only when travel angle relative to RIGHT intake (0 deg)
+    // passes beyond +/-100 deg (past +/-90 deg lateral strafe) to prevent chatter.
+    private static final double SWITCH_ANGLE_DEG = 100.0;
+    private static final double INTAKE_SPEED = 0.85;
 
     private final DcMotor frontLeft;
     private final DcMotor frontRight;
@@ -20,58 +19,78 @@ public class DirectionalIntaking {
     private final DcMotor feederRight;
     private final DcMotor feederLeft;
 
-    private boolean dualInputEnabled = false; // Toggle for single vs dual input logic
+    private SpindexerIndexer.IntakeSide activeSide = SpindexerIndexer.IntakeSide.RIGHT;
+    private boolean dualInputEnabled = true;
 
-    IMU imu;
-
-    public DirectionalIntaking(DcMotor fl, DcMotor fr, DcMotor bl, DcMotor br, DcMotor fR, DcMotor fL, IMU imu) {
+    public DirectionalIntaking(DcMotor fl, DcMotor fr, DcMotor bl, DcMotor br, DcMotor fR, DcMotor fL) {
         this.frontLeft = fl;
         this.frontRight = fr;
         this.backLeft = bl;
         this.backRight = br;
         this.feederRight = fR;
         this.feederLeft = fL;
-        this.imu = imu;
     }
 
     public void setDualInputEnabled(boolean enabled) {
         this.dualInputEnabled = enabled;
+        if (!enabled) {
+            activeSide = SpindexerIndexer.IntakeSide.RIGHT;
+        }
     }
 
     public boolean isDualInputEnabled() {
         return dualInputEnabled;
     }
 
-    public void update(Gamepad driverGamepad, SpindexerIndexer tracker, boolean isSpindexerMoving) {
-        double drive  = -driverGamepad.left_stick_y;
-        double strafe =  driverGamepad.left_stick_x;
-        double turn   =  driverGamepad.right_stick_x;
+    public SpindexerIndexer.IntakeSide getActiveSide() {
+        return activeSide;
+    }
 
+    public void update(
+            Gamepad driverGamepad,
+            SpindexerIndexer tracker,
+            boolean isSpindexerMoving,
+            double headingRadians) {
+        update(driverGamepad, tracker, isSpindexerMoving, headingRadians, Double.NaN);
+    }
+
+    public void update(
+            Gamepad driverGamepad,
+            SpindexerIndexer tracker,
+            boolean isSpindexerMoving,
+            double headingRadians,
+            double turnOverride) {
+
+        double drive = -driverGamepad.left_stick_y;
+        double strafe = driverGamepad.left_stick_x;
+        double turn = driverGamepad.right_stick_x;
 
         double theta = Math.atan2(drive, strafe);
         double r = Math.hypot(strafe, drive);
 
-        // Second, rotate angle by the angle the robot is pointing
-        theta = AngleUnit.normalizeRadians(theta -
-                imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS));
+        // Rotate field-relative joystick vector by robot heading
+        theta = AngleUnit.normalizeRadians(theta - headingRadians);
 
-        // Third, convert back to cartesian
         double newDrive = r * Math.sin(theta);
         double newStrafe = r * Math.cos(theta);
 
-
+        // Cube stick magnitude for smooth low-speed control while preserving angle
+        double rClip = Math.min(r, 1.0);
+        double moveScale = (r > 1e-6) ? (rClip * rClip * rClip) / r : 0.0;
+        double driveCmd = newDrive * moveScale;
+        double strafeCmd = newStrafe * moveScale;
+        double turnCmd = Double.isNaN(turnOverride) ? turn * turn * turn : turnOverride;
 
         // 1. Mecanum Drive Calculation
+        double flPower = driveCmd + strafeCmd + turnCmd;
+        double blPower = driveCmd - strafeCmd + turnCmd;
+        double frPower = driveCmd - strafeCmd - turnCmd;
+        double brPower = driveCmd + strafeCmd - turnCmd;
 
-
-        double flPower = newDrive + newStrafe + turn;
-        double blPower = newDrive - newStrafe + turn;
-        double frPower = newDrive - newStrafe - turn;
-        double brPower = newDrive + newStrafe - turn;
-
-        // Normalize motor powers
-        double max = Math.max(Math.abs(flPower), Math.max(Math.abs(blPower),
-                Math.max(Math.abs(frPower), Math.abs(brPower))));
+        double max = Math.max(
+                Math.abs(flPower),
+                Math.max(Math.abs(blPower), Math.max(Math.abs(frPower), Math.abs(brPower)))
+        );
         if (max > 1.0) {
             flPower /= max;
             blPower /= max;
@@ -84,25 +103,32 @@ public class DirectionalIntaking {
         frontRight.setPower(frPower);
         backRight.setPower(brPower);
 
-        // 2. Automated Feeder Power Selection Logic based on drive direction
-        double forwardVelocity = newDrive; // Velocity direction approximation from joystick input
+        // 2. Update Active Intake Side with Hysteresis
+        // 0 deg = moving directly toward RIGHT intake (+newDrive);
+        // +/-90 deg = pure strafe left/right; +/-180 deg = moving toward LEFT intake (-newDrive).
+        if (dualInputEnabled && r > MOVE_DEADBAND) {
+            double angleFromRightDeg = Math.toDegrees(Math.atan2(newStrafe, newDrive));
+            double absAngle = Math.abs(angleFromRightDeg);
 
+            if (activeSide == SpindexerIndexer.IntakeSide.RIGHT && absAngle > SWITCH_ANGLE_DEG) {
+                activeSide = SpindexerIndexer.IntakeSide.LEFT;
+            } else if (activeSide == SpindexerIndexer.IntakeSide.LEFT && absAngle < (180.0 - SWITCH_ANGLE_DEG)) {
+                activeSide = SpindexerIndexer.IntakeSide.RIGHT;
+            }
+        } else if (!dualInputEnabled) {
+            activeSide = SpindexerIndexer.IntakeSide.RIGHT;
+        }
+
+        // 3. Feeder Control (off when full or spindexer moving/positioning)
         if (tracker.isFull() || isSpindexerMoving) {
-            // Shut off all feeders when capacity (4 balls) is reached
             feederRight.setPower(0.0);
-        //    feederLeft.setPower(0.0);
-        } else if (forwardVelocity < VELOCITY_THRESHOLD) {
-            // Moving forward toward Input A -> Enable Feeder A, disable Feeder B
+            feederLeft.setPower(0.0);
+        } else if (activeSide == SpindexerIndexer.IntakeSide.RIGHT) {
             feederRight.setPower(-INTAKE_SPEED);
-        //    feederLeft.setPower(0.0);
-        } else if (forwardVelocity < -VELOCITY_THRESHOLD && dualInputEnabled) {
-            // Moving backward toward Input B (if dual input active) -> Enable Feeder B, disable Feeder A
-            feederRight.setPower(0.0);
-        //    feederLeft.setPower(1.0);
+            feederLeft.setPower(0.0);
         } else {
-            // Stationary or strafing -> Keep both feeders off to prevent accidental entry/exit
             feederRight.setPower(0.0);
-        //    feederLeft.setPower(0.0);
+            feederLeft.setPower(INTAKE_SPEED);
         }
     }
 }
