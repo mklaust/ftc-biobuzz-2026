@@ -9,8 +9,9 @@ public class DirectionalIntaking {
     private static final double MOVE_DEADBAND = 0.12;
     // Switch active intake only when travel angle relative to RIGHT intake (0 deg)
     // passes beyond +/-100 deg (past +/-90 deg lateral strafe) to prevent chatter.
-    private static final double SWITCH_ANGLE_DEG = 100.0;
-    private static final double INTAKE_SPEED = 0.85;
+    private static final double SWITCH_ANGLE_DEG = 130.0;
+    private static final double INTAKE_SPEED = 0.75;
+    private static final double REJECT_SPEED = 0.2;
 
     private final DcMotor frontLeft;
     private final DcMotor frontRight;
@@ -110,9 +111,9 @@ public class DirectionalIntaking {
             double angleFromRightDeg = Math.toDegrees(Math.atan2(newStrafe, newDrive));
             double absAngle = Math.abs(angleFromRightDeg);
 
-            if (activeSide == SpindexerIndexer.IntakeSide.RIGHT && absAngle > SWITCH_ANGLE_DEG) {
+            if (activeSide == SpindexerIndexer.IntakeSide.RIGHT && absAngle < (180.0 - SWITCH_ANGLE_DEG)) {
                 activeSide = SpindexerIndexer.IntakeSide.LEFT;
-            } else if (activeSide == SpindexerIndexer.IntakeSide.LEFT && absAngle < (180.0 - SWITCH_ANGLE_DEG)) {
+            } else if (activeSide == SpindexerIndexer.IntakeSide.LEFT && absAngle > SWITCH_ANGLE_DEG) {
                 activeSide = SpindexerIndexer.IntakeSide.RIGHT;
             }
         } else if (!dualInputEnabled) {
@@ -125,9 +126,9 @@ public class DirectionalIntaking {
             feederLeft.setPower(0.0);
         } else if (activeSide == SpindexerIndexer.IntakeSide.RIGHT) {
             feederRight.setPower(-INTAKE_SPEED);
-            feederLeft.setPower(0.0);
+            feederLeft.setPower(-REJECT_SPEED);
         } else {
-            feederRight.setPower(0.0);
+            feederRight.setPower(REJECT_SPEED);
             feederLeft.setPower(INTAKE_SPEED);
         }
     }

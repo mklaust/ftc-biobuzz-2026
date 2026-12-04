@@ -117,8 +117,7 @@ public class BioBuzzAuto19938 extends LinearOpMode {
                 backLeftDrive,
                 backRightDrive,
                 feederRight,
-                feederLeft,
-                imu
+                feederLeft
         );
 
         spindexerPos = 0;

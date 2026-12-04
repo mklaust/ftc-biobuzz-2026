@@ -20,9 +20,9 @@ public class BioBuzzTeleOp19938 extends OpMode {
     public static final double BALL_THRESHOLD = 8.0;
     public static final int TICKS_PER_FULL_360 = 288;
     public static final double SEGMENT_ANGLE_DEG = 36.0;
-    public static final double INDEXER_SPEED = 0.85;
-    public static final double FLUSH_SPEED = 0.2;
-    public static final double LAUNCH_SPEED = 2300.0;
+    public static final double INDEXER_SPEED = 1.0;
+    public static final double FLUSH_SPEED = 0.7;
+    public static final double LAUNCH_SPEED = 1807.0;
     public static final int TICK_THRESHOLD = 8;
     public static final int DETECTION_TIMEOUT_MS = 250;
 
@@ -143,7 +143,13 @@ public class BioBuzzTeleOp19938 extends OpMode {
 
     @Override
     public void loop() {
+
+        // Read the controller inputs
+        boolean launchRequested = gamepad1.b;
+
+        // Read pinpoint
         pinpoint.update();
+
         launcher.setVelocity(LAUNCH_SPEED);
 
         isUsingPinpoint = pinpoint.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.READY;
@@ -160,7 +166,6 @@ public class BioBuzzTeleOp19938 extends OpMode {
         boolean activeSensorTriggered = (activeSide == SpindexerIndexer.IntakeSide.RIGHT)
                 ? ballDetectedRight
                 : ballDetectedLeft;
-        boolean launchRequested = gamepad1.b;
 
         switch (spindexerState) {
             case INDEXING:
