@@ -105,11 +105,10 @@ public class DirectionalIntaking {
         backRight.setPower(brPower);
 
         // 2. Update Active Intake Side with Hysteresis
-        // 0 deg = moving directly toward RIGHT intake (+newDrive);
-        // +/-90 deg = pure strafe left/right; +/-180 deg = moving toward LEFT intake (-newDrive).
+        // 0 deg = moving toward RIGHT intake; +/-180 deg = moving toward LEFT intake.
         if (dualInputEnabled && r > MOVE_DEADBAND) {
-            double angleFromRightDeg = Math.toDegrees(Math.atan2(newStrafe, newDrive));
-            double absAngle = Math.abs(angleFromRightDeg);
+            double angleFromLeftDeg = Math.toDegrees(Math.atan2(newStrafe, newDrive));
+            double absAngle = Math.abs(angleFromLeftDeg);
 
             if (activeSide == SpindexerIndexer.IntakeSide.RIGHT && absAngle < (180.0 - SWITCH_ANGLE_DEG)) {
                 activeSide = SpindexerIndexer.IntakeSide.LEFT;
