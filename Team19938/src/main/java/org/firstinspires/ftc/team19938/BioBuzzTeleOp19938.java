@@ -4,6 +4,7 @@ import com.pedropathing.utils.Timer;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DistanceSensor;
@@ -24,7 +25,13 @@ public class BioBuzzTeleOp19938 extends OpMode {
     public static final double FLUSH_SPEED = 0.7;
     public static final double LAUNCH_SPEED = 1807.0;
     public static final int TICK_THRESHOLD = 8;
-    public static final int DETECTION_TIMEOUT_MS = 250;
+    //public static final int DETECTION_TIMEOUT_MS = 250;
+    public static final int DETECTION_TIMEOUT_MS = 1000;
+    public static final double RIGHT_ARM_UP = 0.0;
+    public static final double RIGHT_ARM_DOWN = 0.440;
+    public static final double LEFT_ARM_UP = 0.460;
+    public static final double LEFT_ARM_DOWN = 0.0;
+
 
     // Launcher settings
     public static final double LAUNCHER_P_MULTIPLIER = 2.0;
@@ -49,7 +56,11 @@ public class BioBuzzTeleOp19938 extends OpMode {
     private DistanceSensor distanceSensorRight;
     private DistanceSensor distanceSensorLeft;
     private final Servo[] ballLights = new Servo[4];
+    private Servo armRight;
+    private Servo armLeft;
     private int numLightsOn = -1;
+    private double rightArmPosition = 0.0;
+    private double leftArmPosition = 0.0;
 
     private SpindexerIndexer spindexerIndexer;
     private DirectionalIntaking directionalIntaking;
@@ -94,6 +105,9 @@ public class BioBuzzTeleOp19938 extends OpMode {
         ballLights[2] = hardwareMap.get(Servo.class, "three");
         ballLights[3] = hardwareMap.get(Servo.class, "four");
 
+        armRight = hardwareMap.get(Servo.class, "arm_right");
+        armLeft = hardwareMap.get(Servo.class, "arm_left");
+
         backLeftDrive.setDirection(DcMotor.Direction.REVERSE);
         frontLeftDrive.setDirection(DcMotor.Direction.REVERSE);
 
@@ -137,6 +151,8 @@ public class BioBuzzTeleOp19938 extends OpMode {
         targetAngleDeg = 0.0;
         lastObservedSide = SpindexerIndexer.IntakeSide.RIGHT;
         spindexerState = SpindexerState.IDLE;
+        armRight.setPosition(RIGHT_ARM_UP);
+        armLeft.setPosition(LEFT_ARM_UP);
 
         updateLights();
     }
@@ -146,6 +162,19 @@ public class BioBuzzTeleOp19938 extends OpMode {
 
         // Read the controller inputs
         boolean launchRequested = gamepad1.b;
+
+        //positive = down for arm_right
+        if (gamepad1.yWasPressed()) {
+          armRight.setPosition(RIGHT_ARM_DOWN);
+          armLeft.setPosition(LEFT_ARM_DOWN);
+        }
+
+        if (gamepad1.xWasPressed()) {
+            armRight.setPosition(RIGHT_ARM_UP);
+            armLeft.setPosition(LEFT_ARM_UP);
+        }
+
+        //armRight.getPosition()
 
         // Read pinpoint
         pinpoint.update();
@@ -161,11 +190,6 @@ public class BioBuzzTeleOp19938 extends OpMode {
         directionalIntaking.update(gamepad1, spindexerIndexer, isMoving, lastGoodHeadingRadians);
 
         SpindexerIndexer.IntakeSide activeSide = directionalIntaking.getActiveSide();
-        boolean ballDetectedRight = distanceSensorRight.getDistance(DistanceUnit.CM) < BALL_THRESHOLD;
-        boolean ballDetectedLeft = distanceSensorLeft.getDistance(DistanceUnit.CM) < BALL_THRESHOLD;
-        boolean activeSensorTriggered = (activeSide == SpindexerIndexer.IntakeSide.RIGHT)
-                ? ballDetectedRight
-                : ballDetectedLeft;
 
         switch (spindexerState) {
             case INDEXING:
@@ -197,6 +221,12 @@ public class BioBuzzTeleOp19938 extends OpMode {
                 break;
 
             case IDLE:
+                boolean ballDetectedRight = distanceSensorRight.getDistance(DistanceUnit.CM) < BALL_THRESHOLD;
+                boolean ballDetectedLeft = distanceSensorLeft.getDistance(DistanceUnit.CM) < BALL_THRESHOLD;
+                boolean activeSensorTriggered = (activeSide == SpindexerIndexer.IntakeSide.RIGHT)
+                        ? ballDetectedRight
+                        : ballDetectedLeft;
+
                 if (launchRequested) {
                     launchFull360();
                     detectionTimer = null;
@@ -206,6 +236,14 @@ public class BioBuzzTeleOp19938 extends OpMode {
                     detectionTimer = null;
                     lastObservedSide = activeSide;
                     spindexerState = SpindexerState.FILLED;
+                } else if (lastObservedSide != activeSide) {
+                    detectionTimer = null;
+                    int delta = spindexerIndexer.computeNextSegmentDelta(activeSide, false);
+                    if (delta != 0) {
+                        rotateBySegments(delta, INDEXER_SPEED);
+                        spindexerState = SpindexerState.INDEXING;
+                    }
+                    lastObservedSide = activeSide;
                 } else if (activeSensorTriggered) {
                     if (detectionTimer == null) {
                         detectionTimer = new Timer();
@@ -226,14 +264,6 @@ public class BioBuzzTeleOp19938 extends OpMode {
                     }
                 } else {
                     detectionTimer = null;
-                    if (activeSide != lastObservedSide) {
-                        int delta = spindexerIndexer.computeNextSegmentDelta(activeSide, false);
-                        if (delta != 0) {
-                            rotateBySegments(delta, INDEXER_SPEED);
-                            spindexerState = SpindexerState.INDEXING;
-                        }
-                        lastObservedSide = activeSide;
-                    }
                 }
                 break;
         }
@@ -248,6 +278,11 @@ public class BioBuzzTeleOp19938 extends OpMode {
         telemetry.addData("Ball Count:             ", spindexerIndexer.getBallCount());
         telemetry.addData("Left Distance (cm):     ", "%.3f", distanceSensorLeft.getDistance(DistanceUnit.CM));
         telemetry.addData("Right Distance (cm):    ", "%.3f", distanceSensorRight.getDistance(DistanceUnit.CM));
+        telemetry.addData("Right Arm position      ", "%.3f", armRight.getPosition());
+        telemetry.addData("Left Arm position       ", "%.3f", armLeft.getPosition());
+        telemetry.addData("Active timer?           ", detectionTimer != null);
+        telemetry.addData("At target position?     ", isAtTargetPosition());
+        telemetry.addData("Is moving               " ,isMoving);
         telemetry.update();
     }
 
