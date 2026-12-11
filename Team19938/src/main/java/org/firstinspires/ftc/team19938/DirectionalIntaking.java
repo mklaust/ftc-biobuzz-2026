@@ -131,4 +131,8 @@ public class DirectionalIntaking {
             feederLeft.setPower(INTAKE_SPEED);
         }
     }
+
+    public void forceActiveSide(SpindexerIndexer.IntakeSide side) {
+        this.activeSide = side;
+    }
 }

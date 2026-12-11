@@ -31,7 +31,9 @@ public class BioBuzzTeleOp19938 extends OpMode {
     public static final double RIGHT_ARM_DOWN = 0.440;
     public static final double LEFT_ARM_UP = 0.460;
     public static final double LEFT_ARM_DOWN = 0.0;
-
+    public static final double HOMING_SPEED = 0.25;
+    public static final double ARM_THRESHOLD_CM = 9.0; // Tune on the robot for arm distance
+    public static final int HOMING_TIMEOUT_MS = 1500;  // Safety fallback if arm isn't seen
 
     // Launcher settings
     public static final double LAUNCHER_P_MULTIPLIER = 2.0;
@@ -75,9 +77,12 @@ public class BioBuzzTeleOp19938 extends OpMode {
     private boolean isUsingPinpoint = false;
     private double lastGoodHeadingRadians = 0.0;
 
+    private Timer homingTimer = null;
+
     public enum SpindexerState {
         INDEXING,
         FIRING,
+        HOMING,
         FILLED,
         IDLE
     }
@@ -186,7 +191,7 @@ public class BioBuzzTeleOp19938 extends OpMode {
             lastGoodHeadingRadians = pinpoint.getPosition().getHeading(AngleUnit.RADIANS);
         }
 
-        boolean isMoving = !isAtTargetPosition() || detectionTimer != null;
+        boolean isMoving = !isAtTargetPosition() || detectionTimer != null || spindexerState == SpindexerState.HOMING;
         directionalIntaking.update(gamepad1, spindexerIndexer, isMoving, lastGoodHeadingRadians);
 
         SpindexerIndexer.IntakeSide activeSide = directionalIntaking.getActiveSide();
@@ -201,14 +206,11 @@ public class BioBuzzTeleOp19938 extends OpMode {
             case FIRING:
                 if (isAtTargetPosition()) {
                     spindexerIndexer.resetTracker();
-                    int alignDelta = spindexerIndexer.computeNextSegmentDelta(activeSide, false);
-                    if (alignDelta != 0) {
-                        rotateBySegments(alignDelta, INDEXER_SPEED);
-                        spindexerState = SpindexerState.INDEXING;
-                    } else {
-                        spindexer.setPower(INDEXER_SPEED);
-                        spindexerState = SpindexerState.IDLE;
-                    }
+                    homingTimer = new Timer();
+                    homingTimer.reset();
+                    spindexer.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+                    spindexer.setPower(-HOMING_SPEED); // Slowly rotate CW to find arm on left sensor
+                    spindexerState = SpindexerState.HOMING;
                 }
                 break;
 
@@ -264,6 +266,27 @@ public class BioBuzzTeleOp19938 extends OpMode {
                     }
                 } else {
                     detectionTimer = null;
+                }
+                break;
+
+            case HOMING:
+                boolean armDetected = distanceSensorLeft.getDistance(DistanceUnit.CM) < ARM_THRESHOLD_CM;
+                boolean homingTimedOut = homingTimer != null
+                        && homingTimer.get(TimeUnit.MILLISECONDS) > HOMING_TIMEOUT_MS;
+
+                if (armDetected || homingTimedOut) {
+                    spindexer.setPower(0.0);
+                    spindexer.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+                    spindexer.setTargetPosition(0);
+                    spindexer.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+                    spindexer.setPower(INDEXER_SPEED);
+
+                    targetAngleDeg = 0.0;
+                    spindexerIndexer.resetTracker();
+                    directionalIntaking.forceActiveSide(SpindexerIndexer.IntakeSide.RIGHT);
+                    lastObservedSide = SpindexerIndexer.IntakeSide.RIGHT;
+                    homingTimer = null;
+                    spindexerState = SpindexerState.IDLE;
                 }
                 break;
         }
