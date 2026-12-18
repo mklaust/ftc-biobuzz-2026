@@ -7,31 +7,32 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.DistanceSensor;
 import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 import com.qualcomm.robotcore.hardware.Servo;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 
 import java.util.concurrent.TimeUnit;
 
 @TeleOp(name = "TeleOp-19938", group = "Robot")
 public class BioBuzzTeleOp19938 extends OpMode {
 
-    public static final double BALL_THRESHOLD = 8.0;
+    public static final double BALL_THRESHOLD = 8.5;
     public static final int TICKS_PER_FULL_360 = 288;
     public static final double SEGMENT_ANGLE_DEG = 36.0;
     public static final double INDEXER_SPEED = 1.0;
     public static final double FLUSH_SPEED = 0.7;
     public static final double LAUNCH_SPEED = 1807.0;
     public static final int TICK_THRESHOLD = 8;
-    //public static final int DETECTION_TIMEOUT_MS = 250;
-    public static final int DETECTION_TIMEOUT_MS = 1000;
+    public static final int DETECTION_TIMEOUT_MS = 250;
     public static final double RIGHT_ARM_UP = 0.0;
     public static final double RIGHT_ARM_DOWN = 0.440;
     public static final double LEFT_ARM_UP = 0.460;
     public static final double LEFT_ARM_DOWN = 0.0;
-    public static final double HOMING_SPEED = 0.25;
+    public static final double HOMING_SPEED = 0.08;
     public static final double ARM_THRESHOLD_CM = 9.0; // Tune on the robot for arm distance
     public static final int HOMING_TIMEOUT_MS = 1500;  // Safety fallback if arm isn't seen
 
@@ -74,7 +75,7 @@ public class BioBuzzTeleOp19938 extends OpMode {
     private SpindexerIndexer.IntakeSide lastObservedSide = SpindexerIndexer.IntakeSide.RIGHT;
     private Timer detectionTimer = null;
 
-    private boolean isUsingPinpoint = false;
+    private boolean isUsingPinpoint = true;
     private double lastGoodHeadingRadians = 0.0;
 
     private Timer homingTimer = null;
@@ -141,7 +142,17 @@ public class BioBuzzTeleOp19938 extends OpMode {
         pinpoint.setEncoderResolution(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
         pinpoint.setEncoderDirections(GoBildaPinpointDriver.EncoderDirection.FORWARD,
                 GoBildaPinpointDriver.EncoderDirection.FORWARD);
-        pinpoint.resetPosAndIMU();
+
+        //pinpoint.resetPosAndIMU();
+
+        // Wait for it to initialize
+        while (pinpoint.getDeviceStatus() != GoBildaPinpointDriver.DeviceStatus.READY) {
+            pinpoint.update();
+        }
+
+        //pinpoint.setPosition(new Pose2D(DistanceUnit.INCH, 10.1218, 91.7825, AngleUnit.DEGREES, 90));
+        pinpoint.setPosition(new Pose2D(DistanceUnit.INCH, OpModeStorage.autonomousEndPose.x(), OpModeStorage.autonomousEndPose.y(), AngleUnit.RADIANS, OpModeStorage.autonomousEndPose.heading()));
+        pinpoint.update();
 
         spindexerIndexer = new SpindexerIndexer();
         directionalIntaking = new DirectionalIntaking(
@@ -160,6 +171,11 @@ public class BioBuzzTeleOp19938 extends OpMode {
         armLeft.setPosition(LEFT_ARM_UP);
 
         updateLights();
+
+        telemetry.addData("Current position X:     ", pinpoint.getPosition().getX(DistanceUnit.INCH));
+        telemetry.addData("Current position Y:     ", pinpoint.getPosition().getY(DistanceUnit.INCH));
+        telemetry.addData("Current Heading:        ", pinpoint.getPosition().getHeading(AngleUnit.DEGREES));
+        telemetry.update();
     }
 
     @Override
@@ -170,8 +186,8 @@ public class BioBuzzTeleOp19938 extends OpMode {
 
         //positive = down for arm_right
         if (gamepad1.yWasPressed()) {
-          armRight.setPosition(RIGHT_ARM_DOWN);
-          armLeft.setPosition(LEFT_ARM_DOWN);
+            armRight.setPosition(RIGHT_ARM_DOWN);
+            armLeft.setPosition(LEFT_ARM_DOWN);
         }
 
         if (gamepad1.xWasPressed()) {
@@ -293,7 +309,9 @@ public class BioBuzzTeleOp19938 extends OpMode {
 
         updateLights();
 
-        telemetry.addData("Active Intake:          ", activeSide);
+        telemetry.addData("Current position X:     ", pinpoint.getPosition().getX(DistanceUnit.INCH));
+        telemetry.addData("Current position Y:     ", pinpoint.getPosition().getY(DistanceUnit.INCH));
+        telemetry.addData("Current Heading:        ", pinpoint.getPosition().getHeading(AngleUnit.DEGREES));
         telemetry.addData("Target Angle (deg):     ", "%.1f", targetAngleDeg);
         telemetry.addData("Spindexer Target Ticks: ", spindexer.getTargetPosition());
         telemetry.addData("Spindexer Actual Ticks: ", spindexer.getCurrentPosition());
@@ -305,7 +323,7 @@ public class BioBuzzTeleOp19938 extends OpMode {
         telemetry.addData("Left Arm position       ", "%.3f", armLeft.getPosition());
         telemetry.addData("Active timer?           ", detectionTimer != null);
         telemetry.addData("At target position?     ", isAtTargetPosition());
-        telemetry.addData("Is moving               " ,isMoving);
+        telemetry.addData("Is moving               ", isMoving);
         telemetry.update();
     }
 
