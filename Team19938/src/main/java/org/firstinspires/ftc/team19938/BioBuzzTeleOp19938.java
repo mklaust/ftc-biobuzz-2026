@@ -47,6 +47,24 @@ public class BioBuzzTeleOp19938 extends OpMode {
     public static final double LIGHT_OFF = 0.0;
     public static final double LIGHT_YELLOW = 0.388;
 
+    public static final double TARGET_RIGHT_X_IN = 60.0;
+    public static final double TARGET_RIGHT_Y_IN = 55.0;
+    public static final double TARGET_LEFT_X_IN  = 60.0;
+    public static final double TARGET_LEFT_Y_IN  = 90.0;
+
+    public static final double AIM_KP = 0.5;
+    public static final double AIM_MAX_TURN = 0.30;
+    public static final double AIM_TOLERANCE_RAD = Math.toRadians(3.0);
+    public static final double STICK_CANCEL_DEADBAND = 0.20;
+
+    public enum AimTarget {
+        NONE,
+        RIGHT,
+        LEFT
+    }
+
+    private AimTarget activeAimTarget = AimTarget.NONE;
+
     private DcMotor frontLeftDrive;
     private DcMotor frontRightDrive;
     private DcMotor backLeftDrive;
@@ -195,6 +213,16 @@ public class BioBuzzTeleOp19938 extends OpMode {
             armLeft.setPosition(LEFT_ARM_UP);
         }
 
+        if (gamepad1.rightBumperWasPressed()) {
+            activeAimTarget = (activeAimTarget == AimTarget.RIGHT) ? AimTarget.NONE : AimTarget.RIGHT;
+        }
+        if (gamepad1.leftBumperWasPressed()) {
+            activeAimTarget = (activeAimTarget == AimTarget.LEFT) ? AimTarget.NONE : AimTarget.LEFT;
+        }
+        if (Math.abs(gamepad1.right_stick_x) > STICK_CANCEL_DEADBAND) {
+            activeAimTarget = AimTarget.NONE;
+        }
+
         //armRight.getPosition()
 
         // Read pinpoint
@@ -207,8 +235,13 @@ public class BioBuzzTeleOp19938 extends OpMode {
             lastGoodHeadingRadians = pinpoint.getPosition().getHeading(AngleUnit.RADIANS);
         }
 
+        double robotXInches = pinpoint.getPosition().getX(DistanceUnit.INCH);
+        double robotYInches = pinpoint.getPosition().getY(DistanceUnit.INCH);
+
+        double turnOverride = computeAimTurnOverride(robotXInches, robotYInches, lastGoodHeadingRadians);
+
         boolean isMoving = !isAtTargetPosition() || detectionTimer != null || spindexerState == SpindexerState.HOMING;
-        directionalIntaking.update(gamepad1, spindexerIndexer, isMoving, lastGoodHeadingRadians);
+        directionalIntaking.update(gamepad1, spindexerIndexer, isMoving, lastGoodHeadingRadians, turnOverride);
 
         SpindexerIndexer.IntakeSide activeSide = directionalIntaking.getActiveSide();
 
@@ -324,6 +357,8 @@ public class BioBuzzTeleOp19938 extends OpMode {
         telemetry.addData("Active timer?           ", detectionTimer != null);
         telemetry.addData("At target position?     ", isAtTargetPosition());
         telemetry.addData("Is moving               ", isMoving);
+        telemetry.addData("Active aim target:      ", activeAimTarget);
+        telemetry.addData("Turn override:          ", turnOverride);
         telemetry.update();
     }
 
@@ -357,5 +392,37 @@ public class BioBuzzTeleOp19938 extends OpMode {
             ballLights[i].setPosition((i + 1) <= count ? LIGHT_YELLOW : LIGHT_OFF);
         }
         numLightsOn = count;
+    }
+
+    private double computeAimTurnOverride(double robotXIn, double robotYIn, double headingRad) {
+        if (activeAimTarget == AimTarget.NONE) {
+            return Double.NaN;
+        }
+
+        double targetX = (activeAimTarget == AimTarget.RIGHT) ? TARGET_RIGHT_X_IN : TARGET_LEFT_X_IN;
+        double targetY = (activeAimTarget == AimTarget.RIGHT) ? TARGET_RIGHT_Y_IN : TARGET_LEFT_Y_IN;
+
+        double dx = targetX - robotXIn;
+        double dy = targetY - robotYIn;
+        if (Math.hypot(dx, dy) < 1e-6) {
+            return 0.0;
+        }
+
+        double desiredHeadingRad = Math.atan2(dy, dx) + (Math.PI / 2.0);
+        double errorRad = AngleUnit.normalizeRadians(desiredHeadingRad - headingRad);
+
+        telemetry.addData("Heading: ", "%.3f", Math.toDegrees(headingRad));
+        telemetry.addData("Desired heading: ", "%.3f", Math.toDegrees(desiredHeadingRad));
+        telemetry.addData("Error: ", "%.3f", Math.toDegrees(errorRad));
+
+        if (Math.abs(errorRad) <= AIM_TOLERANCE_RAD) {
+            return 0.0;
+        }
+
+        double turnCmd = AIM_KP * errorRad;
+        turnCmd = Math.max(-AIM_MAX_TURN, Math.min(AIM_MAX_TURN, turnCmd));
+
+        // If the robot spins away from the target on the first test, negate turnCmd (-turnCmd).
+        return -turnCmd;
     }
 }
