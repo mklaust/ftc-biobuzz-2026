@@ -10,7 +10,7 @@ public class DirectionalIntaking {
     // Switch active intake only when travel angle relative to RIGHT intake (0 deg)
     // passes beyond +/-100 deg (past +/-90 deg lateral strafe) to prevent chatter.
     private static final double SWITCH_ANGLE_DEG = 130.0;
-    private static final double INTAKE_SPEED = 0.7;
+    private static final double INTAKE_SPEED = 0.75;
     private static final double REJECT_SPEED = 0.2;
 
     private final DcMotor frontLeft;
